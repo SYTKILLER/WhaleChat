@@ -38,3 +38,6 @@ IMPORT_COMPAT_FIX_PLAN.md
 /docs/
 /archive/
 /material/
+# API 升级计划文档（仅本地，严禁上传）
+API26适配计划.md
+API24全量升级方案.md

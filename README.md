@@ -24,7 +24,7 @@
 
 | 项 | 说明 |
 |---|---|
-| 平台 | HarmonyOS（compileSdk 26 / compatibleSdk 24） |
+| 平台 | HarmonyOS（compileSdk 24 / targetSdk 24 / compatibleSdk 24，最低支持 HarmonyOS 6.1.1） |
 | 语言 / UI | ArkTS + ArkUI 声明式开发范式 |
 | 本地存储 | RelationalStore（RDB），分布式表端云同步 |
 | 后端服务 | AGC Cloud Kit、AGC Auth、AccountKit |
