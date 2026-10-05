@@ -6,6 +6,7 @@ import { SettingsPage } from './SettingsPage'
 import { storageService } from '../services/StorageService'
 import { vibrator } from '@kit.SensorServiceKit'
 import { tryImportFromUri } from '../services/ImportService'
+import { loadBottomIndicatorHeight } from '../common/Utils'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
@@ -18,12 +19,15 @@ const TAG = 'MainPage'
 @Component
 struct MainPage {
   @State currentTabIndex: number = 0
+  @State bottomSafeHeight: number = 28
   @StorageLink('themeColor') themeColor: string = '#007DFF'
   @StorageLink('currentColorMode') currentColorMode: number = 0
   private tabsController: HdsTabsController = new HdsTabsController()
 
   aboutToAppear(): void {
     storageService.init(getContext(this))
+    loadBottomIndicatorHeight(this.getUIContext(), getContext(this))
+      .then((h: number) => { this.bottomSafeHeight = h })
     this.handlePendingImport()
   }
 
@@ -106,7 +110,7 @@ struct MainPage {
     .vertical(false)
     .barFloatingStyle({
       barWidth: { smallWidth: 168, mediumWidth: 180, largeWidth: 240 },
-      barBottomMargin: 16,
+      barBottomMargin: this.bottomSafeHeight,
       gradientMask: {
         maskColor: this.currentColorMode === 1 ? '#66F1F3F5' : '#66121212',
         maskHeight: 80

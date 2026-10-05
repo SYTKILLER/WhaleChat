@@ -6,6 +6,7 @@
  */
 import { Conversation } from '../models/Conversation'
 import { Message, MessageRole } from '../models/Message'
+import { stripAiDisclaimer } from '../common/Utils'
 
 // 文件识别标记
 const WHALECHAT_MARKER = '<!-- whalechat-conversation -->'
@@ -189,7 +190,12 @@ export function markdownToConversation(md: string): Conversation | null {
     messages.push(makeMessage(currentRole, currentContent.join('\n').trim(), model))
   }
 
-  // 去除末尾空消息
+  // 剥离旧版本烤入的 AI 标识，并去除末尾空消息
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i].role === 'assistant') {
+      messages[i].content = stripAiDisclaimer(messages[i].content)
+    }
+  }
   const filtered = messages.filter(m => m.content.trim().length > 0)
 
   return {

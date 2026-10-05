@@ -20,6 +20,7 @@ import {
 import { storageService } from '../services/StorageService'
 import { apiService } from '../services/ApiService'
 import { ROUTES } from '../common/Constants'
+import { loadBottomIndicatorHeight } from '../common/Utils'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { LucideIcon, LucideIcons } from '../components/LucideIcon'
 const DOMAIN = 0x0003
@@ -46,6 +47,7 @@ struct ApiConfigPage {
   @State modelRows: ModelRow[] = []
   @State currentStep: number = 0 // 0-登录华为账号, 1-配置API
   @State showSkipWarning: boolean = false
+  @State bottomSafeHeight: number = 28
   @StorageLink('currentColorMode') currentColorMode: number = 0
   @StorageLink('themeColor') themeColor: string = '#007DFF'
   @StorageLink('account_logged_in') accountLoggedIn: boolean = false
@@ -54,6 +56,8 @@ struct ApiConfigPage {
   aboutToAppear(): void {
     const first: ModelRow = { id: '', modelId: 'deepseek-v4-flash', displayName: '' }
     this.modelRows = [first]
+    loadBottomIndicatorHeight(this.getUIContext(), getContext(this))
+      .then((h: number) => { this.bottomSafeHeight = h })
     this.initAndLoad()
   }
 
@@ -136,7 +140,7 @@ struct ApiConfigPage {
         .fontSize(13)
         .fontColor($r('app.color.text_secondary'))
         .backgroundColor(Color.Transparent)
-        .margin({ top: 8, bottom: 32 })
+        .margin({ top: 8, bottom: this.bottomSafeHeight })
         .onClick(() => {
           this.showSkipWarning = true
         })
@@ -368,7 +372,7 @@ struct ApiConfigPage {
         Button('登录华为账号')
           .fontSize(15).fontWeight(FontWeight.Medium)
           .width('80%').height(44)
-          .backgroundColor('#CF0A2C').fontColor(Color.White)
+          .backgroundColor('#CE0E2D').fontColor(Color.White)
           .borderRadius(10)
           .onClick(() => { router.pushUrl({ url: ROUTES.LOGIN }) })
       }

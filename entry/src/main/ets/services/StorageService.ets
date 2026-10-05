@@ -13,6 +13,7 @@ import { Memory } from '../models/Memory'
 import { Message } from '../models/Message'
 import { ApiConfig, ManagedApiConfig, ApiModelEntry, ActiveApiContext } from '../models/ApiConfig'
 import { STORAGE_KEYS } from '../common/Constants'
+import { stripAiDisclaimer, AI_DISCLAIMER_TEXT } from '../common/Utils'
 import { syncService } from './SyncService'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 
@@ -154,7 +155,7 @@ class StorageService {
           id: result.getString(result.getColumnIndex('id'))!,
           title: result.getString(result.getColumnIndex('title')) ?? '',
           model: result.getString(result.getColumnIndex('model')) ?? '',
-          messages: msgJson ? JSON.parse(msgJson) as Message[] : [],
+          messages: msgJson ? this.stripLegacyDisclaimer(JSON.parse(msgJson) as Message[]) : [],
           createdAt: result.getLong(result.getColumnIndex('created_at')),
           updatedAt: result.getLong(result.getColumnIndex('updated_at')),
           systemPrompt: result.getString(result.getColumnIndex('system_prompt')) ?? '',
@@ -171,6 +172,16 @@ class StorageService {
       hilog.error(DOMAIN, TAG, 'loadConversations failed: %{public}s', JSON.stringify(err))
       return []
     }
+  }
+
+  /** 旧版本曾把 AI 标识烤入消息 content（污染模型上下文），加载时统一剥离 */
+  private stripLegacyDisclaimer(messages: Message[]): Message[] {
+    for (let i = 0; i < messages.length; i++) {
+      if (messages[i].role === 'assistant' && messages[i].content.includes(AI_DISCLAIMER_TEXT)) {
+        messages[i].content = stripAiDisclaimer(messages[i].content)
+      }
+    }
+    return messages
   }
 
   /** 加载活跃对话（排除回收站中的对话） */

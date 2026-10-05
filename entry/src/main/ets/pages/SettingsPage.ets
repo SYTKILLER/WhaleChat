@@ -1035,11 +1035,12 @@ export struct SettingsPage {
 
       Blank().height(12)
 
+      // 华为账号登录按钮 — 强制规范：任意状态红底白字
       Button('登录华为账号')
         .width('100%')
         .height(40)
         .fontSize(15)
-        .backgroundColor(this.themeColor)
+        .backgroundColor('#CE0E2D')
         .fontColor(Color.White)
         .onClick(() => {
           this.showAccountTip = false

@@ -9,6 +9,7 @@ import { util } from '@kit.ArkTS'
 import { ApiConfig, getEffectiveModel, getChatCompletionsUrl, getModelsUrl, ManagedApiConfig, ChatEndpoint, buildChatUrl } from '../models/ApiConfig'
 import { Message } from '../models/Message'
 import { Memory, formatMemoriesAsPrompt } from '../models/Memory'
+import { stripAiDisclaimer } from '../common/Utils'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 
 const DOMAIN = 0x0002
@@ -438,7 +439,8 @@ class ApiService {
       const msg: Message = messages[i]
       const apiMsg: ApiMessage = {
         role: msg.role,
-        content: msg.content
+        // assistant 历史发送前剥离 AI 标识，防止烤入文本污染上下文（保险丝，正常已被加载时洗净）
+        content: msg.role === 'assistant' ? stripAiDisclaimer(msg.content) : msg.content
       }
       // 多轮对话时，将 assistant 的思考内容带回
       if (msg.role === 'assistant' && msg.thinkingContent.length > 0) {

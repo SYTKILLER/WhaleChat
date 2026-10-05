@@ -12,6 +12,7 @@ import { storageService } from '../services/StorageService'
 import { syncService } from '../services/SyncService'
 import { LucideIcon, LucideIcons } from '../components/LucideIcon'
 import { apiService } from '../services/ApiService'
+import { loadBottomIndicatorHeight } from '../common/Utils'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 
 const DOMAIN = 0x0003
@@ -35,11 +36,14 @@ struct ApiManagementPage {
   @State balances: Record<string, string> = {}
   @State showTopFade: boolean = false
   @State showBottomFade: boolean = false
+  @State bottomSafeHeight: number = 28
   @StorageLink('currentColorMode') currentColorMode: number = 0
   // 弹窗控制器
   private inputDialogController: CustomDialogController | null = null
 
   aboutToAppear(): void {
+    loadBottomIndicatorHeight(this.getUIContext(), getContext(this))
+      .then((h: number) => { this.bottomSafeHeight = h })
     this.loadConfigs()
   }
 
@@ -409,7 +413,7 @@ struct ApiManagementPage {
         .fontColor($r('app.color.text_hint'))
         .textAlign(TextAlign.Center)
         .width('100%')
-        .padding({ top: 8, bottom: 16 })
+        .padding({ top: 8, bottom: this.bottomSafeHeight })
     }
     .width('100%')
     .height('100%')

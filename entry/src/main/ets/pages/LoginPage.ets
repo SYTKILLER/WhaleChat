@@ -2,14 +2,15 @@
  * LoginPage — 华为账号登录页面
  *
  * 严格按照华为账号开放登录规范：
- * - 红底白字「华为账号登录」按钮（无 Symbol）
- * - 隐私协议勾选后方可点击
+ * - 红底白字「华为账号登录」按钮（无 Symbol），任意状态（含未勾选协议/登录中）保持红底白字
+ * - 未勾选隐私协议时点击按钮 toast 提示，不做置灰禁用
  */
 import { router } from '@kit.ArkUI'
 import auth from '@hw-agconnect/auth'
 import { promptAction } from '@kit.ArkUI'
 import { ACCOUNT_LOGGED_IN, accountService } from '../services/AccountService'
 import { storageService } from '../services/StorageService'
+import { loadBottomIndicatorHeight } from '../common/Utils'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 
 const DOMAIN = 0x0000
@@ -20,8 +21,14 @@ const TAG = 'LoginPage'
 struct LoginPage {
   @State agreed: boolean = false
   @State loggingIn: boolean = false
+  @State bottomSafeHeight: number = 28
   @StorageLink('currentColorMode') currentColorMode: number = 0
   @StorageLink('themeColor') themeColor: string = '#007DFF'
+
+  aboutToAppear(): void {
+    loadBottomIndicatorHeight(this.getUIContext(), getContext(this))
+      .then((h: number) => { this.bottomSafeHeight = h })
+  }
 
   build() {
     Column() {
@@ -79,15 +86,14 @@ struct LoginPage {
         .alignItems(VerticalAlign.Center)
         .justifyContent(FlexAlign.Center)
 
-        // 华为账号登录按钮 — 严格按照官方规范：红底白字，无 Symbol
+        // 华为账号登录按钮 — 强制规范：任意状态红底白字，无 Symbol
+        // 不用 enabled() 禁用（禁用态系统样式会冲淡红色），未勾选协议时点击 toast 提示
         Button('华为账号登录')
           .fontSize(16).fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
           .width('80%').height(48)
-          .backgroundColor(this.agreed && !this.loggingIn ? '#CF0A2C' :
-            (this.currentColorMode === 1 ? '#CCCCCC' : '#444444'))
+          .backgroundColor('#CE0E2D')
           .borderRadius(24)
-          .enabled(this.agreed && !this.loggingIn)
           .onClick(() => { this.doLogin() })
       }
       .layoutWeight(1)
@@ -96,7 +102,7 @@ struct LoginPage {
       Text('登录即表示您同意 WhaleChat 的服务条款')
         .fontSize(11)
         .fontColor(this.currentColorMode === 1 ? '#AAAAAA' : '#888888')
-        .padding({ bottom: 32 })
+        .padding({ bottom: this.bottomSafeHeight })
     }
     .width('100%').height('100%')
     .backgroundColor(this.currentColorMode === 1 ? '#FFFFFF' : '#1A1A1A')
@@ -109,7 +115,11 @@ struct LoginPage {
    * 2. 应用签名与 AGC 平台注册的指纹不匹配
    */
   private async doLogin(): Promise<void> {
-    if (!this.agreed || this.loggingIn) return
+    if (this.loggingIn) return
+    if (!this.agreed) {
+      promptAction.showToast({ message: '请先勾选并同意《隐私协议》', duration: 1500 })
+      return
+    }
     this.loggingIn = true
     try {
       // 延迟初始化：仅用户勾选隐私协议后才调用

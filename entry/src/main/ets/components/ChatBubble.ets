@@ -5,7 +5,7 @@
 import { Message } from '../models/Message'
 import { MarkdownView } from './MarkdownView'
 import { markdownParser } from '../services/MarkdownParser'
-import { formatTimestamp } from '../common/Utils'
+import { formatTimestamp, appendAiDisclaimer } from '../common/Utils'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction } from '@kit.ArkUI'
 import { common } from '@kit.AbilityKit'
@@ -248,8 +248,10 @@ export struct ChatBubble {
 
   private copyAIContent(): void {
     try {
-      // 纯文本提取（剥离 markdown 符号 **、#、` 等）
-      const plainText = markdownParser.tokensToPlainText(markdownParser.parse(this.message.content))
+      // 纯文本提取（剥离 markdown 符号 **、#、` 等），出口处拼接 AI 生成标识（合规要求）
+      const plainText = appendAiDisclaimer(
+        markdownParser.tokensToPlainText(markdownParser.parse(this.message.content))
+      )
       const data = pasteboard.createPlainTextData(plainText)
       pasteboard.getSystemPasteboard().setData(data)
       promptAction.showToast({ message: '已复制到剪贴板', duration: 1500 })

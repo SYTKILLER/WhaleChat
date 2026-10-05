@@ -715,7 +715,7 @@ struct ChatPage {
         },
         onDone: (fullContent: string, thinkingContent: string) => {
           if (fullContent || thinkingContent) {
-            const aiMsg = createMessage('assistant', fullContent + '\n\n---\n内容由AI生成，仅供参考', modelId)
+            const aiMsg = createMessage('assistant', fullContent, modelId)
             aiMsg.thinkingContent = thinkingContent
             // 发送完成保持折叠（与问题4流式自动折叠衔接，用户可手动展开）
             aiMsg.showThinking = false
