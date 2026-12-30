@@ -147,9 +147,12 @@ export async function shareConversation(ctx: common.UIAbilityContext, conv: Conv
     const content = buildExportContent(conv)
     const safeName = sanitizeFileName(conv.title)
     const path = ctx.filesDir + '/鲸语_' + safeName + '.txt'
-    const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE)
-    fs.writeSync(file.fd, content)
-    fs.closeSync(file)
+    const file: fs.File = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE)
+    try {
+      await fs.write(file.fd, content)
+    } finally {
+      await fs.close(file)
+    }
 
     const uri = fileUri.getUriFromPath(path)
     const shareData = new systemShare.SharedData({
