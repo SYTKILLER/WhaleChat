@@ -21,6 +21,9 @@ export async function readFileFromUri(context: common.Context, uri: string): Pro
     let buffer: ArrayBuffer
     try {
       const stat: fs.Stat = await fs.stat(file.fd)
+      if (stat.size === 0) {
+        return ''
+      }
       buffer = new ArrayBuffer(stat.size)
       await fs.read(file.fd, buffer)
     } finally {
@@ -29,7 +32,7 @@ export async function readFileFromUri(context: common.Context, uri: string): Pro
 
     const decoder = new util.TextDecoder('utf-8')
     const content = decoder.decode(new Uint8Array(buffer))
-    return content
+    return content ?? ''
   } catch (err) {
     hilog.error(DOMAIN, TAG, 'readFileFromUri failed: %{public}s', JSON.stringify(err))
     return ''
