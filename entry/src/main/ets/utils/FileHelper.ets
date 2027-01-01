@@ -17,12 +17,15 @@ const TAG = 'FileHelper'
  */
 export async function readFileFromUri(context: common.Context, uri: string): Promise<string> {
   try {
-    const file: fs.File = fs.openSync(uri, fs.OpenMode.READ_ONLY)
-    const stat: fs.Stat = fs.statSync(file.fd)
-    const bufLen: number = stat.size
-    const buffer = new ArrayBuffer(bufLen)
-    fs.readSync(file.fd, buffer)
-    fs.closeSync(file)
+    const file: fs.File = await fs.open(uri, fs.OpenMode.READ_ONLY)
+    let buffer: ArrayBuffer
+    try {
+      const stat: fs.Stat = await fs.stat(file.fd)
+      buffer = new ArrayBuffer(stat.size)
+      await fs.read(file.fd, buffer)
+    } finally {
+      await fs.close(file)
+    }
 
     const decoder = new util.TextDecoder('utf-8')
     const content = decoder.decode(new Uint8Array(buffer))
