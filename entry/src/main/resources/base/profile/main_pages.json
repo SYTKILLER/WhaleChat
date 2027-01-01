@@ -9,6 +9,7 @@
     "pages/LoginPage",
     "pages/ConversationListPage",
     "pages/SettingsPage",
-    "pages/RecycleBinPage"
+    "pages/RecycleBinPage",
+    "pages/SearchConfigPage"
   ]
 }

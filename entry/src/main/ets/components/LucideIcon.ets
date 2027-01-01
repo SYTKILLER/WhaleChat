@@ -28,6 +28,7 @@ export class LucideIcons {
   static readonly ARROW_UP: string = 'arrow_up'
   static readonly ARROW_COUNTERCLOCKWISE: string = 'arrow_counterclockwise'
   static readonly CLEAN: string = 'trash_fill'
+  static readonly SEARCH: string = 'magnifyingglass'
 }
 
 @Component
@@ -127,6 +128,10 @@ export struct LucideIcon {
         .fontColor([this.color])
     } else if (this.icon === 'trash_fill') {
       SymbolGlyph($r('sys.symbol.trash_fill'))
+        .fontSize(this.iconSize)
+        .fontColor([this.color])
+    } else if (this.icon === 'magnifyingglass') {
+      SymbolGlyph($r('sys.symbol.magnifyingglass'))
         .fontSize(this.iconSize)
         .fontColor([this.color])
     }

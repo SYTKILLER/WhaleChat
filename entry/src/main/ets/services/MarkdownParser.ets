@@ -13,6 +13,7 @@ export enum MarkdownTokenType {
   INLINE_CODE = 'inline_code',
   BOLD = 'bold',
   ITALIC = 'italic',
+  LINK = 'link',
   LIST_ITEM = 'list_item',
   ORDERED_LIST_ITEM = 'ordered_list_item',
   BLOCKQUOTE = 'blockquote',
@@ -28,6 +29,8 @@ interface InlineMatch {
   text: string
   full: string
   index: number
+  /** 链接目标 URL（仅 LINK） */
+  url?: string
 }
 
 /** 内联内容节点 */
@@ -35,6 +38,8 @@ export interface InlineNode {
   type: MarkdownTokenType
   text: string
   language: string
+  /** 链接目标 URL（仅 LINK 类型） */
+  url?: string
 }
 
 /** Markdown 块级 Token */
@@ -223,6 +228,8 @@ export class MarkdownParser {
     while (remaining.length > 0) {
       // 行内代码 `...`
       const codeMatch = remaining.match(/`([^`]+)`/)
+      // 链接 [text](https://…)
+      const linkMatch = remaining.match(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/)
       // 加粗 **...**
       const boldMatch = remaining.match(/\*\*(.+?)\*\*/)
       // 斜体 *...*（但不匹配 **）；避免 lookbehind，改用前导字符捕获 + 负向前瞻
@@ -261,6 +268,17 @@ export class MarkdownParser {
         }
       }
 
+      if (linkMatch && linkMatch.index !== undefined &&
+        (earliest === null || linkMatch.index < earliest.index)) {
+        earliest = {
+          type: MarkdownTokenType.LINK,
+          text: linkMatch[1],
+          full: linkMatch[0],
+          index: linkMatch.index,
+          url: linkMatch[2]
+        }
+      }
+
       if (earliest !== null) {
         // 添加匹配前的纯文本
         if (earliest.index > 0) {
@@ -271,11 +289,20 @@ export class MarkdownParser {
             nodes.push(subNodes[si])
           }
         }
-        nodes.push({
-          type: earliest.type,
-          text: earliest.text,
-          language: ''
-        })
+        if (earliest.type === MarkdownTokenType.LINK) {
+          nodes.push({
+            type: earliest.type,
+            text: earliest.text,
+            language: '',
+            url: earliest.url
+          })
+        } else {
+          nodes.push({
+            type: earliest.type,
+            text: earliest.text,
+            language: ''
+          })
+        }
         remaining = remaining.substring(earliest.index + earliest.full.length)
       } else {
         // 没有匹配，剩余都是纯文本

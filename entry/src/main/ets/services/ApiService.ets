@@ -9,19 +9,22 @@ import { util } from '@kit.ArkTS'
 import { ApiConfig, getEffectiveModel, getChatCompletionsUrl, getModelsUrl, ManagedApiConfig, ChatEndpoint, buildChatUrl } from '../models/ApiConfig'
 import { Message } from '../models/Message'
 import { Memory, formatMemoriesAsPrompt } from '../models/Memory'
+import { ToolDefinition, ToolCallInfo } from '../models/AgentTool'
 import { stripAiDisclaimer } from '../common/Utils'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 
 const DOMAIN = 0x0002
 const TAG = 'ApiService'
 
-/** 系统提示词 */
-const SYSTEM_PROMPT = '你是一个智能AI助手，运行在鸿蒙(HarmonyOS)平台上的WhaleChat应用中。请用简洁清晰的语言回答用户问题。当用户询问代码时，请使用Markdown代码块并提供详细解释。'
+/** 系统提示词（AgentService 复用为默认前缀，故导出） */
+export const SYSTEM_PROMPT = '你是一个智能AI助手，运行在鸿蒙(HarmonyOS)平台上的WhaleChat应用中。请用简洁清晰的语言回答用户问题。当用户询问代码时，请使用Markdown代码块并提供详细解释。'
 
 /** 流式响应回调接口 */
 export interface StreamCallbacks {
   onChunk: (content: string) => void
   onThinkingChunk: (thinking: string) => void
+  /** 本轮流式响应携带完整工具调用（finish_reason=tool_calls）时触发，先于 onDone */
+  onToolCalls?: (calls: ToolCallInfo[]) => void
   onDone: (fullContent: string, thinkingContent: string) => void
   onError: (error: string) => void
 }
@@ -32,12 +35,16 @@ export interface ChatResult {
   thinkingContent: string
 }
 
-/** API 消息格式 */
-interface ApiMessage {
+/** API 消息格式（AgentService 工具循环也使用，故导出） */
+export interface ApiMessage {
   role: string
   content: string
   /** 思考内容（仅 assistant 角色带回） */
   reasoning_content?: string
+  /** assistant 消息携带的工具调用（回填历史时使用） */
+  tool_calls?: ApiToolCall[]
+  /** role:'tool' 消息对齐的调用 ID */
+  tool_call_id?: string
 }
 
 /** 思考配置 */
@@ -57,6 +64,8 @@ interface ChatRequestBody {
   thinking?: ThinkingConfig
   /** 思考强度 */
   reasoning_effort?: string
+  /** Agent 工具集（OpenAI function calling 格式） */
+  tools?: ToolDefinition[]
 }
 
 /** 连接测试结果 */
@@ -93,16 +102,38 @@ interface ChatApiMessage {
   role?: string
   content?: string
   reasoning_content?: string
+  tool_calls?: ApiToolCall[]
+}
+
+interface ApiToolCallFunc {
+  name?: string
+  arguments?: string
+}
+
+/** 非流式响应 / 回填历史用的完整工具调用结构 */
+interface ApiToolCall {
+  id?: string
+  type?: string
+  function?: ApiToolCallFunc
+}
+
+/** 流式响应中的工具调用分片（按 index 累积，id/name 可能缺省） */
+interface ToolCallDelta {
+  index: number
+  id?: string
+  function?: ApiToolCallFunc
 }
 
 interface ChatApiDelta {
   content?: string
   reasoning_content?: string
+  tool_calls?: ToolCallDelta[]
 }
 
 interface ChatChoice {
   message?: ChatApiMessage
   delta?: ChatApiDelta
+  finish_reason?: string
 }
 
 interface ChatUsage {
@@ -235,15 +266,60 @@ class ApiService {
     customPrompt: string,
     callbacks: StreamCallbacks
   ): Promise<void> {
-    const requestBody: ChatRequestBody = this.buildRequestBody(endpoint, messages, memories, true, deepThinking, customPrompt)
+    const requestBody: ChatRequestBody = this.buildRequestBody(endpoint, messages, memories, true, deepThinking, customPrompt, null)
     const url: string = buildChatUrl(endpoint.baseUrl)
-
     this.stats.requestCount++
+    this.executeStreamRequest(requestBody, url, endpoint.apiKey, callbacks)
+  }
 
+  /**
+   * 原始流式请求（AgentService 工具循环专用）
+   *
+   * 调用方预构建 API 消息数组（含 role:'tool' 结果回填）与工具集，
+   * 本方法只负责组装请求体并执行 SSE。
+   */
+  async chatStreamRaw(
+    endpoint: ChatEndpoint,
+    apiMessages: ApiMessage[],
+    tools: ToolDefinition[] | null,
+    deepThinking: boolean,
+    callbacks: StreamCallbacks
+  ): Promise<void> {
+    const requestBody: ChatRequestBody = {
+      model: endpoint.modelId,
+      messages: apiMessages,
+      stream: true
+    }
+    if (deepThinking) {
+      requestBody.thinking = { type: 'enabled' }
+      requestBody.reasoning_effort = 'high'
+    } else {
+      requestBody.thinking = { type: 'disabled' }
+      requestBody.temperature = endpoint.temperature
+      requestBody.top_p = endpoint.topP
+      requestBody.max_tokens = endpoint.maxTokens
+    }
+    if (tools !== null && tools.length > 0) {
+      requestBody.tools = tools
+    }
+    const url: string = buildChatUrl(endpoint.baseUrl)
+    this.stats.requestCount++
+    this.executeStreamRequest(requestBody, url, endpoint.apiKey, callbacks)
+  }
+
+  /**
+   * 执行 SSE 流式请求（chatStream / chatStreamRaw 共用）
+   *
+   * ⚠️ 关键：必须先注册事件再调用 requestInStream，否则数据事件全部丢失。
+   */
+  private executeStreamRequest(requestBody: ChatRequestBody, url: string, apiKey: string, callbacks: StreamCallbacks): void {
     let fullContent: string = ''
     let fullThinking: string = ''
     let sseBuffer: string = ''
     let isFinished: boolean = false
+    // 工具调用累积：index → 分片拼接（DeepSeek 流式分片 id/name 可能缺省，须容忍）
+    let toolAcc: Map<number, ToolCallInfo> = new Map<number, ToolCallInfo>()
+    let sawToolCalls: boolean = false
 
     const httpRequest = http.createHttp()
 
@@ -274,6 +350,7 @@ class ApiService {
             const jsonStr: string = trimmed.substring(5).trim()
             if (jsonStr === '[DONE]') {
               isFinished = true
+              this.finalizeToolCalls(toolAcc, sawToolCalls, callbacks)
               callbacks.onDone(fullContent, fullThinking)
               httpRequest.destroy()
               return
@@ -297,6 +374,15 @@ class ApiService {
               if (delta.content.length > 0) {
                 fullContent += delta.content
                 callbacks.onChunk(delta.content)
+              }
+              if (choices.length > 0) {
+                const first: ChatChoice = choices[0]
+                if (first.delta !== undefined && first.delta.tool_calls !== undefined) {
+                  this.accumulateToolCallDelta(toolAcc, first.delta.tool_calls)
+                }
+                if (first.finish_reason === 'tool_calls') {
+                  sawToolCalls = true
+                }
               }
             } catch (parseErr) {
               // JSON 不完整时静默跳过，等待更多数据（仅 debug 级可追踪日志）
@@ -329,12 +415,22 @@ class ApiService {
               if (delta.content.length > 0) {
                 fullContent += delta.content
               }
+              if (choices.length > 0) {
+                const firstTail: ChatChoice = choices[0]
+                if (firstTail.delta !== undefined && firstTail.delta.tool_calls !== undefined) {
+                  this.accumulateToolCallDelta(toolAcc, firstTail.delta.tool_calls)
+                }
+                if (firstTail.finish_reason === 'tool_calls') {
+                  sawToolCalls = true
+                }
+              }
             } catch (e) {
               hilog.debug(DOMAIN, TAG, 'Incomplete SSE tail json, ignore')
             }
           }
         }
       }
+      this.finalizeToolCalls(toolAcc, sawToolCalls, callbacks)
       callbacks.onDone(fullContent, fullThinking)
       httpRequest.destroy()
     })
@@ -357,7 +453,7 @@ class ApiService {
         method: http.RequestMethod.POST,
         header: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + endpoint.apiKey,
+          'Authorization': 'Bearer ' + apiKey,
           'Accept': 'text/event-stream',
           'User-Agent': 'WhaleChat-HarmonyOS/1.0'
         },
@@ -384,6 +480,56 @@ class ApiService {
         callbacks.onError('发起请求失败: ' + JSON.stringify(err))
         httpRequest.destroy()
       }
+    }
+  }
+
+  /**
+   * 累积一个流式 tool_calls 分片（按 index 对齐；id/name 缺省时保留已累积值）
+   */
+  private accumulateToolCallDelta(acc: Map<number, ToolCallInfo>, deltas: ToolCallDelta[]): void {
+    for (let i = 0; i < deltas.length; i++) {
+      const d: ToolCallDelta = deltas[i]
+      let entry = acc.get(d.index)
+      if (entry === undefined) {
+        entry = { id: d.id ?? '', name: d.function?.name ?? '', arguments: '' }
+        acc.set(d.index, entry)
+      } else {
+        if (d.id !== undefined && d.id.length > 0) {
+          entry.id = d.id
+        }
+        const nameSeg = d.function?.name
+        if (nameSeg !== undefined && nameSeg.length > 0) {
+          entry.name = nameSeg
+        }
+      }
+      const argSeg = d.function?.arguments
+      if (argSeg !== undefined && argSeg.length > 0) {
+        entry.arguments += argSeg
+      }
+    }
+  }
+
+  /**
+   * 流结束：若本流携带工具调用，按 index 升序回调 onToolCalls（先于 onDone）
+   */
+  private finalizeToolCalls(acc: Map<number, ToolCallInfo>, sawToolCalls: boolean, callbacks: StreamCallbacks): void {
+    if (!sawToolCalls || acc.size === 0) {
+      return
+    }
+    const keys: number[] = []
+    acc.forEach((value: ToolCallInfo, key: number): void => {
+      keys.push(key)
+    })
+    keys.sort((a: number, b: number): number => a - b)
+    const calls: ToolCallInfo[] = []
+    for (let i = 0; i < keys.length; i++) {
+      const c = acc.get(keys[i])
+      if (c !== undefined && c.name.length > 0) {
+        calls.push(c)
+      }
+    }
+    if (calls.length > 0 && callbacks.onToolCalls !== undefined) {
+      callbacks.onToolCalls(calls)
     }
   }
 
@@ -422,7 +568,8 @@ class ApiService {
     memories: Memory[],
     stream: boolean,
     deepThinking: boolean = false,
-    customPrompt: string = ''
+    customPrompt: string = '',
+    tools: ToolDefinition[] | null = null
   ): ChatRequestBody {
     let systemContent: string = customPrompt.length > 0 ? customPrompt : SYSTEM_PROMPT
 
@@ -465,6 +612,10 @@ class ApiService {
       body.temperature = endpoint.temperature
       body.top_p = endpoint.topP
       body.max_tokens = endpoint.maxTokens
+    }
+
+    if (tools !== null && tools.length > 0) {
+      body.tools = tools
     }
 
     return body

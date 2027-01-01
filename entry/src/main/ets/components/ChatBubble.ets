@@ -3,12 +3,13 @@
  */
 
 import { Message } from '../models/Message'
+import { ToolEvent, SourceRef, mergeSources, TOOL_WEB_SEARCH, TOOL_FETCH_PAGE } from '../models/AgentTool'
 import { MarkdownView } from './MarkdownView'
 import { markdownParser } from '../services/MarkdownParser'
-import { formatTimestamp, appendAiDisclaimer } from '../common/Utils'
+import { truncateText, formatTimestamp, appendAiDisclaimer } from '../common/Utils'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction } from '@kit.ArkUI'
-import { common } from '@kit.AbilityKit'
+import { common, Want } from '@kit.AbilityKit'
 import { Conversation } from '../models/Conversation'
 import { shareConversation } from '../utils/ExportHelper'
 
@@ -21,6 +22,8 @@ export struct ChatBubble {
   @State localShowThinking: boolean = false
   @State streamingCompleted: string = ''
   @State streamingPending: string = ''
+  /** 来源合并列表（toolEvents 中搜索来源按 URL 去重） */
+  @State mergedSources: SourceRef[] = []
   @StorageLink('currentColorMode') currentColorMode: number = 0
   @StorageLink('themeColor') themeColor: string = '#007DFF'
 
@@ -30,6 +33,7 @@ export struct ChatBubble {
 
   onMessageChange(): void {
 
+    this.mergedSources = mergeSources(this.message.toolEvents ?? [])
     this.localShowThinking = this.message.showThinking
     // 正式内容开始输出时自动折叠深度思考
     if (this.message.isStreaming &&
@@ -135,6 +139,35 @@ export struct ChatBubble {
           .padding({ left: 16, right: 16, bottom: 6 })
         }
 
+        // Agent 工具执行状态卡（联网搜索/网页阅读，含失败态）
+        if (this.message.toolEvents !== undefined && this.message.toolEvents.length > 0) {
+          Column() {
+            ForEach(this.message.toolEvents, (event: ToolEvent) => {
+              Row() {
+                SymbolGlyph(event.tool === TOOL_WEB_SEARCH ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text'))
+                  .fontSize(13)
+                  .fontColor([event.ok ? (this.currentColorMode === 1 ? '#6B6B6B' : '#999999') : '#CC3344'])
+                Text(this.toolStatusLabel(event))
+                  .fontSize(12)
+                  .fontColor(event.ok ? (this.currentColorMode === 1 ? '#6B6B6B' : '#999999') : '#CC3344')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                  .margin({ left: 6 })
+                if (event.ok && event.tool === TOOL_WEB_SEARCH && (event.sources ?? []).length > 0) {
+                  Text((event.sources ?? []).length.toString() + ' 条来源')
+                    .fontSize(11)
+                    .fontColor($r('app.color.text_hint'))
+                }
+              }
+              .width('100%')
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            }, (event: ToolEvent) => event.tool + '_' + event.input)
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 6 })
+        }
+
         Row() {
           // 头像
           // 消息内容
@@ -181,6 +214,46 @@ export struct ChatBubble {
         .onClick(() => {
           this.showTime = !this.showTime
         })
+
+        // 引用来源卡片（搜索结果列表，点击跳转浏览器）
+        if (this.mergedSources.length > 0) {
+          Column() {
+            Text('来源')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .padding({ bottom: 2 })
+            ForEach(this.mergedSources, (source: SourceRef, index: number) => {
+              Row() {
+                Text('[' + (index + 1).toString() + ']')
+                  .fontSize(12)
+                  .fontColor(this.themeColor)
+                  .width(28)
+                Column() {
+                  Text(source.title.length > 0 ? source.title : source.url)
+                    .fontSize(13)
+                    .fontColor(this.themeColor)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(this.hostOf(source.url))
+                    .fontSize(11)
+                    .fontColor($r('app.color.text_hint'))
+                    .maxLines(1)
+                    .width('100%')
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ top: 5, bottom: 5 })
+              .onClick(() => { this.openLink(source.url) })
+            }, (source: SourceRef, index: number) => index.toString() + '_' + source.url)
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 2, bottom: 4 })
+        }
 
         // 复制按钮 + 分享按钮（仅对已完成的非流式消息显示）
         if (!this.message.isStreaming && this.message.content.length > 0) {
@@ -248,16 +321,63 @@ export struct ChatBubble {
 
   private copyAIContent(): void {
     try {
-      // 纯文本提取（剥离 markdown 符号 **、#、` 等），出口处拼接 AI 生成标识（合规要求）
-      const plainText = appendAiDisclaimer(
-        markdownParser.tokensToPlainText(markdownParser.parse(this.message.content))
-      )
+      // 纯文本提取（剥离 markdown 符号 **、#、` 等），引用来源随内容走，
+      // 出口处拼接 AI 生成标识（合规要求，标识恒在末尾）
+      let exportText = markdownParser.tokensToPlainText(markdownParser.parse(this.message.content))
+      if (this.mergedSources.length > 0) {
+        const lines: string[] = []
+        for (let i = 0; i < this.mergedSources.length; i++) {
+          const s = this.mergedSources[i]
+          lines.push('[' + (i + 1).toString() + '] ' + s.title + ' — ' + s.url)
+        }
+        exportText += '\n\n来源:\n' + lines.join('\n')
+      }
+      const plainText = appendAiDisclaimer(exportText)
       const data = pasteboard.createPlainTextData(plainText)
       pasteboard.getSystemPasteboard().setData(data)
       promptAction.showToast({ message: '已复制到剪贴板', duration: 1500 })
     } catch (e) {
       promptAction.showToast({ message: '复制失败', duration: 1500 })
     }
+  }
+
+  /** 工具状态卡标签 */
+  private toolStatusLabel(event: ToolEvent): string {
+    if (event.tool === TOOL_WEB_SEARCH) {
+      if (event.ok) {
+        return '已搜索: ' + truncateText(event.input, 24)
+      }
+      return '搜索失败: ' + truncateText(event.error ?? '未知原因', 32)
+    }
+    if (event.tool === TOOL_FETCH_PAGE) {
+      if (event.ok) {
+        return '已读取网页: ' + this.hostOf(event.input)
+      }
+      return '网页读取失败: ' + truncateText(event.error ?? '未知原因', 32)
+    }
+    return truncateText(event.input, 24)
+  }
+
+  /** 提取 URL 域名（来源卡片副标题） */
+  private hostOf(url: string): string {
+    const stripped = url.replace(/^https?:\/\//, '')
+    const slash = stripped.indexOf('/')
+    return slash >= 0 ? stripped.substring(0, slash) : stripped
+  }
+
+  /** 打开链接（跳系统浏览器） */
+  private openLink(url: string): void {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return
+    }
+    const want: Want = {
+      action: 'ohos.want.action.viewData',
+      uri: url
+    }
+    const context = getContext(this) as common.UIAbilityContext
+    context.startAbility(want).catch(() => {
+      promptAction.showToast({ message: '无法打开链接', duration: 1500 })
+    })
   }
 
   private async shareAIContent(): Promise<void> {

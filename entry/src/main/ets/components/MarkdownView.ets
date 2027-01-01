@@ -5,11 +5,13 @@
 import { MarkdownToken, MarkdownTokenType, InlineNode } from '../services/MarkdownParser'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction } from '@kit.ArkUI'
+import { common, Want } from '@kit.AbilityKit'
 
 @Component
 export struct MarkdownView {
   @Prop tokens: MarkdownToken[] = []
   @StorageLink('currentColorMode') currentColorMode: number = 1
+  @StorageLink('themeColor') themeColor: string = '#007DFF'
 
   build() {
     Column() {
@@ -257,10 +259,29 @@ export struct MarkdownView {
           .backgroundColor($r('app.color.bg_bubble_ai'))
           .borderRadius(3)
           .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+      } else if (node.type === MarkdownTokenType.LINK) {
+        Span(node.text)
+          .fontColor(this.themeColor)
+          .onClick(() => { this.openLink(node.url ?? '') })
       } else if (node.type === MarkdownTokenType.LINE_BREAK) {
         Span('\n')
       }
     }, (node: InlineNode, idx: number) => idx.toString())
+  }
+
+  /** 打开链接（Span 可点击，跳系统浏览器） */
+  private openLink(url: string): void {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return
+    }
+    const want: Want = {
+      action: 'ohos.want.action.viewData',
+      uri: url
+    }
+    const context = getContext(this) as common.UIAbilityContext
+    context.startAbility(want).catch(() => {
+      promptAction.showToast({ message: '无法打开链接', duration: 1500 })
+    })
   }
 
   private copyCode(code: string): void {

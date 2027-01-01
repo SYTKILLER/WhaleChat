@@ -2,6 +2,8 @@
  * 消息模型
  */
 
+import { ToolEvent } from './AgentTool'
+
 export interface Message {
   /** 消息唯一标识 */
   id: string
@@ -19,6 +21,8 @@ export interface Message {
   isStreaming: boolean
   /** 使用的模型名 */
   model: string
+  /** Agent 工具执行事件（联网搜索/网页阅读），可选；旧数据无此字段，读取时需判空 */
+  toolEvents?: ToolEvent[]
 }
 
 /** 消息角色类型 */

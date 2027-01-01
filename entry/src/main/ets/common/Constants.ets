@@ -13,6 +13,9 @@ interface StorageKeys {
   HAS_LAUNCHED: string
   THEME_COLOR: string
   CONV_REFRESH_KEY: string
+  SEARCH_PROVIDER: string
+  TAVILY_API_KEY: string
+  JINA_API_KEY: string
 }
 
 export const STORAGE_KEYS: StorageKeys = {
@@ -24,6 +27,9 @@ export const STORAGE_KEYS: StorageKeys = {
   HAS_LAUNCHED: 'whalechat_has_launched',
   THEME_COLOR: 'whalechat_theme_color',
   CONV_REFRESH_KEY: 'whalechat_conv_refresh',
+  SEARCH_PROVIDER: 'whalechat_search_provider',
+  TAVILY_API_KEY: 'whalechat_tavily_api_key',
+  JINA_API_KEY: 'whalechat_jina_api_key',
 }
 
 /** API 常量接口 */
@@ -53,6 +59,7 @@ interface RouteConstants {
   RECYCLE_BIN: string
   LOGIN: string
   MEMORY: string
+  SEARCH_CONFIG: string
 }
 
 export const ROUTES: RouteConstants = {
@@ -65,7 +72,8 @@ export const ROUTES: RouteConstants = {
   SETTINGS: 'pages/SettingsPage',
   RECYCLE_BIN: 'pages/RecycleBinPage',
   LOGIN: 'pages/LoginPage',
-  MEMORY: 'pages/MemoryPage'
+  MEMORY: 'pages/MemoryPage',
+  SEARCH_CONFIG: 'pages/SearchConfigPage'
 }
 
 /** 应用信息接口 */

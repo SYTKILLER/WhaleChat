@@ -17,6 +17,7 @@
 /.codegenie/
 /.codeartsdoer/
 /archify/
+/.zcode/
 reasonix.toml
 
 # 系统临时文件
@@ -41,3 +42,6 @@ IMPORT_COMPAT_FIX_PLAN.md
 # API 升级计划文档（仅本地，严禁上传）
 API26适配计划.md
 API24全量升级方案.md
+
+# ===== 本地文档与备份目录（2026-11-21 目录纪律，禁止入库）=====
+/Documents/

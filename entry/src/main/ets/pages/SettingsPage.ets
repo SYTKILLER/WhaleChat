@@ -11,6 +11,7 @@ import { util } from '@kit.ArkTS'
 import { authentication } from '@kit.AccountKit'
 import { Memory, createMemory } from '../models/Memory'
 import { storageService } from '../services/StorageService'
+import { searchService } from '../services/SearchService'
 import { LucideIcon, LucideIcons } from '../components/LucideIcon'
 import { ROUTES, APP_INFO, THEME_COLORS, DEFAULT_THEME_COLOR, ThemeColorItem, STORAGE_KEYS } from '../common/Constants'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -32,6 +33,8 @@ const TAG = 'SettingsPage'
 @Component
 export struct SettingsPage {
   @State memories: Memory[] = []
+  /** 联网搜索服务是否已配置（入口行状态展示） */
+  @State searchConfigured: boolean = false
   @State colorModeIndex: number = 0
   @StorageLink('themeColor') themeColor: string = DEFAULT_THEME_COLOR
   @StorageLink('currentColorMode') currentColorMode: number = 0
@@ -75,6 +78,7 @@ export struct SettingsPage {
     try {
       await storageService.init(getContext(this))
       this.memories = await storageService.loadMemories()
+      this.searchConfigured = await searchService.isConfigured()
 
       // 通过 AGC SDK 验证真实登录会话
       try {
@@ -795,6 +799,22 @@ export struct SettingsPage {
             .width('100%')
             .padding({ left: 16, right: 16, top: 12, bottom: 12 })
             .onClick(() => { router.pushUrl({ url: ROUTES.MEMORY }) })
+          }
+        }
+        .divider({ strokeWidth: 0.5, startMargin: 16, endMargin: 16, color: this.currentColorMode === 1 ? '#E0E0E0' : '#444444' })
+
+        // 组间间距
+        ListItem() {
+          Row().height(8).width('100%')
+            .backgroundColor(Color.Transparent)
+        }
+
+        // ── 联网搜索 ──
+        ListItemGroup({ header: this.SectionHeaderGroup('联网搜索') }) {
+          ListItem() {
+            this.SettingItem('搜索服务配置',
+              this.searchConfigured ? '已配置 · 管理搜索服务商与密钥' : '未配置 · 配置后可在对话中联网搜索',
+              () => { router.pushUrl({ url: ROUTES.SEARCH_CONFIG }) })
           }
         }
         .divider({ strokeWidth: 0.5, startMargin: 16, endMargin: 16, color: this.currentColorMode === 1 ? '#E0E0E0' : '#444444' })

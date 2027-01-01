@@ -21,6 +21,10 @@ export struct MessageInput {
   @Prop deepThinking: boolean = false
   /** 深度思考切换回调 */
   onToggleDeep?: (next: boolean) => void
+  /** 联网搜索开关（状态由父组件持有） */
+  @Prop searchEnabled: boolean = false
+  /** 联网搜索切换回调 */
+  onToggleSearch?: (next: boolean) => void
   @StorageLink('themeColor') themeColor: string = '#007DFF'
   @StorageLink('currentColorMode') currentColorMode: number = 0
   @State inputFocused: boolean = false
@@ -63,6 +67,24 @@ export struct MessageInput {
         .onBlur(() => { this.inputFocused = false })
 
       Row() {
+        // 联网搜索 chip（样式与深度思考 chip 一致）
+        Row() {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(14)
+            .fontColor([this.searchEnabled ? this.themeColor : this.hintColor()])
+          Text('联网搜索')
+            .fontSize(13)
+            .fontColor(this.searchEnabled ? this.themeColor : this.hintColor())
+            .margin({ left: 4 })
+        }
+        .height(30)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(15)
+        .backgroundColor(this.searchEnabled ? this.themeColor + '1F' :
+          (this.currentColorMode === 1 ? '#0A000000' : '#14FFFFFF'))
+        .constraintSize({ maxWidth: '45%' })
+        .onClick(() => { this.onToggleSearch?.(!this.searchEnabled) })
+
         // 深度思考 chip
         Row() {
           SymbolGlyph($r('sys.symbol.lightbulb'))
@@ -78,7 +100,8 @@ export struct MessageInput {
         .borderRadius(15)
         .backgroundColor(this.deepThinking ? this.themeColor + '1F' :
           (this.currentColorMode === 1 ? '#0A000000' : '#14FFFFFF'))
-        .constraintSize({ maxWidth: '60%' })
+        .constraintSize({ maxWidth: '45%' })
+        .margin({ left: 8 })
         .onClick(() => { this.onToggleDeep?.(!this.deepThinking) })
 
         Blank()

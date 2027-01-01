@@ -16,8 +16,12 @@ import { Message, createMessage, generateId } from '../models/Message'
 import { Conversation, createConversation, generateConversationTitle } from '../models/Conversation'
 import { ManagedApiConfig, ApiModelEntry, ChatEndpoint, resolveDisplayName } from '../models/ApiConfig'
 import { Memory } from '../models/Memory'
+import { ToolEvent } from '../models/AgentTool'
 import { storageService } from '../services/StorageService'
-import { apiService, StreamCallbacks, UsageStats } from '../services/ApiService'
+import { apiService, UsageStats } from '../services/ApiService'
+import { agentService, AgentTurnResult } from '../services/AgentService'
+import { searchService } from '../services/SearchService'
+import { truncateText } from '../common/Utils'
 import { ChatBubble } from '../components/ChatBubble'
 import { MessageInput } from '../components/MessageInput'
 import { LucideIcon, LucideIcons } from '../components/LucideIcon'
@@ -48,6 +52,11 @@ struct ChatPage {
   @State activeModelEntry: ApiModelEntry | null = null
   @State memories: Memory[] = []
   @State deepThinking: boolean = false
+  /** 联网搜索开关（会话级；持久化随二期 refined） */
+  @State searchEnabled: boolean = false
+  /** 工具执行中状态（'' 表示空闲；web_search | fetch_page） */
+  @State activeTool: string = ''
+  @State activeToolInput: string = ''
   @State @Watch('onOptionsClosed') showOptions: boolean = false
   @State showPromptEditor: boolean = false
   @State stats: UsageStats = { requestCount: 0, failedCount: 0, lastPromptTokens: 0, lastCompletionTokens: 0, totalTokens: 0 }
@@ -106,8 +115,13 @@ struct ChatPage {
         if (data.type !== window.AvoidAreaType.TYPE_KEYBOARD) {
           return
         }
-        this.keyboardVisible = data.area.bottomRect.height > 0
-        if (this.keyboardVisible) {
+        const nextVisible = data.area.bottomRect.height > 0
+        if (this.keyboardVisible !== nextVisible) {
+          this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+            this.keyboardVisible = nextVisible
+          })
+        }
+        if (nextVisible) {
           this.scroller.scrollEdge(Edge.Bottom)
         }
       })
@@ -231,6 +245,28 @@ struct ChatPage {
               }
             }
 
+            // 工具执行中状态行（正在搜索 / 正在读取网页）
+            if (this.isLoading && this.activeTool.length > 0) {
+              ListItem() {
+                Row() {
+                  LoadingProgress()
+                    .width(14)
+                    .height(14)
+                    .color($r('app.color.bg_avatar'))
+                  Text(this.activeToolLabel())
+                    .fontSize(13)
+                    .fontColor($r('app.color.text_secondary'))
+                    .margin({ left: 8 })
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  Blank()
+                }
+                .width('100%')
+                .padding({ left: 28, top: 8, bottom: 8 })
+              }
+            }
+
             // 底部占位（输入卡片高度）：最后一条消息停在卡片上方，滚动时消息从卡片后方穿过
             ListItem() {
               Column().width('100%').height(104 + this.bottomSafeHeight)
@@ -260,20 +296,53 @@ struct ChatPage {
 
   @Builder
   InputArea() {
-    Column() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      // 模糊层：仅覆盖底部安全区与卡片底部圆角区，避免在卡片顶部露出硬切边
+      Column()
+        .width('100%')
+        .height((this.keyboardVisible ? 12 : this.bottomSafeHeight) + 46)
+        .backdropBlur(28)
+        .hitTestBehavior(HitTestMode.None)
+
+      // 渐变着色层：高度略高于模糊层以柔化模糊顶边；键盘唤起时提高浓度以衔接输入法面板
+      Column()
+        .width('100%')
+        .height((this.keyboardVisible ? 12 : this.bottomSafeHeight) + 68)
+        .linearGradient({
+          direction: GradientDirection.Bottom,
+          colors: this.currentColorMode === 1 ?
+            [
+              ['rgba(255, 255, 255, 0.0)', 0.0],
+              [this.keyboardVisible ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.52)', 0.35],
+              [this.keyboardVisible ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.86)', 1.0]
+            ] :
+            [
+              ['rgba(26, 26, 26, 0.0)', 0.0],
+              [this.keyboardVisible ? 'rgba(26, 26, 26, 0.72)' : 'rgba(26, 26, 26, 0.52)', 0.35],
+              [this.keyboardVisible ? 'rgba(26, 26, 26, 0.96)' : 'rgba(26, 26, 26, 0.86)', 1.0]
+            ]
+        })
+        .hitTestBehavior(HitTestMode.None)
+
+      // 悬浮输入卡片
       Row() {
         MessageInput({
           disabled: this.isLoading,
           deepThinking: this.deepThinking,
           onToggleDeep: (next: boolean): void => { this.toggleDeepThinking(next) },
+          searchEnabled: this.searchEnabled,
+          onToggleSearch: (next: boolean): void => { this.toggleSearch(next) },
           onSend: (text: string) => { this.handleSend(text) }
         })
       }
       .width('100%')
-      .padding({ left: 12, right: 12 })
+      .padding({
+        left: 12,
+        right: 12,
+        bottom: this.keyboardVisible ? 12 : this.bottomSafeHeight
+      })
     }
     .width('100%')
-    .padding({ bottom: this.keyboardVisible ? 12 : this.bottomSafeHeight })
   }
 
   /**
@@ -283,6 +352,33 @@ struct ChatPage {
     this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseInOut }, () => {
       this.deepThinking = next
     })
+  }
+
+  /**
+   * 联网搜索切换：开启前校验搜索服务配置，未配置 toast 引导且保持关闭
+   */
+  private async toggleSearch(next: boolean): Promise<void> {
+    if (next) {
+      const configured = await searchService.isConfigured()
+      if (!configured) {
+        promptAction.showToast({ message: '请先在「设置 → 搜索服务配置」中完成配置', duration: 2500 })
+        return
+      }
+    }
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseInOut }, () => {
+      this.searchEnabled = next
+    })
+  }
+
+  /** 工具执行中状态行文案 */
+  private activeToolLabel(): string {
+    if (this.activeTool === 'web_search') {
+      return '正在搜索: ' + truncateText(this.activeToolInput, 20)
+    }
+    if (this.activeTool === 'fetch_page') {
+      return '正在读取网页: ' + truncateText(this.activeToolInput, 24)
+    }
+    return '正在执行工具…'
   }
 
   @Builder
@@ -676,6 +772,10 @@ struct ChatPage {
       this.conversation.title = generateConversationTitle(text)
     }
 
+    // 发送前先落库（WAL 兜底）：应用中途被杀也至少保留用户消息；
+    // 失败不阻塞发送（兜底日志文件已保留，列表可见）
+    this.autoSave()
+
     // 清空流式内容缓冲区
     this.streamingContent = ''
     this.streamingThinking = ''
@@ -697,13 +797,16 @@ struct ChatPage {
       topP: this.localTopP
     }
 
-    // 流式发送请求
-    apiService.chatStream(
+    // 流式发送请求（AgentService 统一入口：关闭搜索时行为与直连 chatStream 完全一致）
+    agentService.runTurn(
       endpoint,
       allMessages,
       this.memories,
-      this.deepThinking,
-      this.localSystemPrompt,
+      {
+        searchEnabled: this.searchEnabled,
+        deepThinking: this.deepThinking,
+        customPrompt: this.localSystemPrompt
+      },
       {
         onThinkingChunk: (thinking: string) => {
           this.streamingThinking += thinking
@@ -713,26 +816,47 @@ struct ChatPage {
           this.streamingContent += content
           this.scroller.scrollEdge(Edge.Bottom)
         },
-        onDone: (fullContent: string, thinkingContent: string) => {
-          if (fullContent || thinkingContent) {
-            const aiMsg = createMessage('assistant', fullContent, modelId)
-            aiMsg.thinkingContent = thinkingContent
-            // 发送完成保持折叠（与问题4流式自动折叠衔接，用户可手动展开）
+        onToolStart: (tool: string, input: string) => {
+          this.activeTool = tool
+          this.activeToolInput = input
+          this.scroller.scrollEdge(Edge.Bottom)
+        },
+        onToolEnd: (event: ToolEvent) => {
+          this.activeTool = ''
+          this.activeToolInput = ''
+        },
+        onRoundRestart: () => {
+          // 下一轮开始前清空上一轮流式缓冲
+          this.streamingContent = ''
+          this.streamingThinking = ''
+        },
+        onTurnDone: (result: AgentTurnResult) => {
+          if (result.content || result.thinkingContent) {
+            const aiMsg = createMessage('assistant', result.content, modelId)
+            aiMsg.thinkingContent = result.thinkingContent
+            // 发送完成保持折叠（与流式自动折叠衔接，用户可手动展开）
             aiMsg.showThinking = false
+            if (result.toolEvents.length > 0) {
+              aiMsg.toolEvents = result.toolEvents
+            }
             this.messages.push(aiMsg)
           }
+          this.activeTool = ''
+          this.activeToolInput = ''
           this.streamingContent = ''
           this.streamingThinking = ''
           this.isLoading = false
-          this.saveConversation()
+          this.autoSave()
         },
         onError: (error: string) => {
           const errorMsg = createMessage('assistant', '请求出错: ' + error, '')
           this.messages.push(errorMsg)
+          this.activeTool = ''
+          this.activeToolInput = ''
           this.streamingContent = ''
           this.streamingThinking = ''
           this.isLoading = false
-          this.saveConversation()
+          this.autoSave()
         }
       }
     )
@@ -770,10 +894,14 @@ struct ChatPage {
   }
 
   /**
-   * 保存对话并返回
+   * 保存对话并返回；保存失败时提示用户并留在当前页，绝不允许静默丢数据
    */
   private async saveAndGoBack(): Promise<void> {
-    await this.saveConversation()
+    const ok = await this.saveConversation()
+    if (!ok) {
+      promptAction.showToast({ message: '对话保存失败，请重试', duration: 2000 })
+      return
+    }
     router.back()
   }
 
@@ -791,11 +919,9 @@ struct ChatPage {
       this.conversation.systemPrompt = this.localSystemPrompt
       this.conversation.updatedAt = Date.now()
 
-      const conversations = await storageService.loadConversations()
-      const existingIdx = conversations.findIndex(c => c.id === this.conversation.id)
-      if (existingIdx >= 0) {
-        conversations[existingIdx] = this.conversation
-        await storageService.saveConversations(conversations)
+      const ok = await storageService.saveSingleConversation(this.conversation)
+      if (!ok) {
+        hilog.error(DOMAIN, TAG, 'Save params failed: storage write returned false')
       }
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'Save params failed')
@@ -803,9 +929,22 @@ struct ChatPage {
   }
 
   /**
-   * 保存当前对话到存储
+   * 非阻塞自动保存（发送时 / 回复完成时）：失败 toast 提醒。
+   * 即使写库失败，兜底日志文件已保留该对话，不会丢失。
    */
-  private async saveConversation(): Promise<void> {
+  private autoSave(): void {
+    this.saveConversation().then((ok: boolean) => {
+      if (!ok) {
+        promptAction.showToast({ message: '对话保存失败，内容已本地兜底', duration: 2500 })
+      }
+    })
+  }
+
+  /**
+   * 保存当前对话到存储（单行 UPSERT，写前 WAL 日志兜底）
+   * @returns false 表示写库失败（兜底日志已保留，调用方必须反馈用户）
+   */
+  private async saveConversation(): Promise<boolean> {
     try {
       this.conversation.messages = this.messages
       this.conversation.updatedAt = Date.now()
@@ -815,20 +954,16 @@ struct ChatPage {
       this.conversation.deepThinking = this.deepThinking
       this.conversation.systemPrompt = this.localSystemPrompt
 
-      const conversations = await storageService.loadConversations()
-      const existingIdx = conversations.findIndex(c => c.id === this.conversation.id)
-
-      if (existingIdx >= 0) {
-        conversations[existingIdx] = this.conversation
-      } else {
-        // 新建对话始终保存，即使尚无消息（空对话）
-        conversations.unshift(this.conversation)
+      const ok = await storageService.saveSingleConversation(this.conversation)
+      if (!ok) {
+        hilog.error(DOMAIN, TAG, 'Save conversation failed: storage write returned false')
+        return false
       }
-
-      await storageService.saveConversations(conversations)
       hilog.info(DOMAIN, TAG, 'Conversation saved')
+      return true
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'Save conversation failed: %{public}s', JSON.stringify(err))
+      return false
     }
   }
 
@@ -837,7 +972,7 @@ struct ChatPage {
     if (t.length > 0) {
       this.conversation.title = t
       this.conversation.updatedAt = Date.now()
-      this.saveConversation()
+      this.autoSave()
     }
   }
 
